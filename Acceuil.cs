@@ -22,5 +22,17 @@ namespace JeuPuissance4
             Form1 f = new Form1();
             f.Show();
         }
+
+        private void bMulti_Click(object sender, EventArgs e)
+        {
+            using (FormConnexion dlg = new FormConnexion())
+            {
+                if (dlg.ShowDialog(this) == DialogResult.OK && dlg.Resultat != null)
+                {
+                    Form1 f = new Form1(dlg.Resultat);
+                    f.Show();
+                }
+            }
+        }
     }
 }

@@ -24,6 +24,20 @@ namespace JeuPuissance4
                 this.Invalidate(); // Force le cercle à se redessiner quand l'état change
             }
         }
+        // Jeton « fantôme » (survol en ligne) : 0 = aucun, 1 = rouge, 2 = jaune. Ne dessine rien sur une case occupée.
+        private int _fantome = 0;
+
+        public int Fantome
+        {
+            get => _fantome;
+            set
+            {
+                if (_fantome == value) return;
+                _fantome = value;
+                this.Invalidate();
+            }
+        }
+
         public CaseP4()
         {
             InitializeComponent();
@@ -64,6 +78,13 @@ namespace JeuPuissance4
             // On dessine le cercle (on laisse une marge de 4 pixels pour que ce soit joli)
             int marge = 4;
             e.Graphics.FillEllipse(pinceau, marge, marge, Width - (marge * 2), Height - (marge * 2));
+
+            // Case vide survolée : jeton translucide à la couleur du joueur dont c'est le tour
+            if (Etat == 0 && Fantome != 0)
+            {
+                using (var voile = new SolidBrush(Color.FromArgb(120, Fantome == 1 ? Color.Red : Color.Gold)))
+                    e.Graphics.FillEllipse(voile, marge, marge, Width - (marge * 2), Height - (marge * 2));
+            }
 
             // Optionnel : on dessine un contour noir fin pour mieux voir le jeton
             e.Graphics.DrawEllipse(Pens.Black, marge, marge, Width - (marge * 2), Height - (marge * 2));

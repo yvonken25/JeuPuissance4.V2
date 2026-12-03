@@ -29,6 +29,7 @@
         private void InitializeComponent()
         {
             bJouer = new Button();
+            bMulti = new Button();
             SuspendLayout();
             // 
             // bJouer
@@ -39,9 +40,21 @@
             bJouer.Name = "bJouer";
             bJouer.Size = new Size(199, 68);
             bJouer.TabIndex = 0;
-            bJouer.Text = "Nouvelle Partie";
+            bJouer.Text = "Mode solo";
             bJouer.UseVisualStyleBackColor = false;
             bJouer.Click += bJouer_Click;
+            // 
+            // bMulti
+            // 
+            bMulti.BackColor = SystemColors.ButtonShadow;
+            bMulti.Cursor = Cursors.Hand;
+            bMulti.Location = new Point(770, 400);
+            bMulti.Name = "bMulti";
+            bMulti.Size = new Size(199, 68);
+            bMulti.TabIndex = 1;
+            bMulti.Text = "Multijoueur en ligne";
+            bMulti.UseVisualStyleBackColor = false;
+            bMulti.Click += bMulti_Click;
             // 
             // Acceuil
             // 
@@ -50,6 +63,7 @@
             BackgroundImage = Properties.Resources.p4;
             BackgroundImageLayout = ImageLayout.Stretch;
             ClientSize = new Size(1012, 580);
+            Controls.Add(bMulti);
             Controls.Add(bJouer);
             Name = "Acceuil";
             Text = "Acceuil";
@@ -59,5 +73,6 @@
         #endregion
 
         private Button bJouer;
+        private Button bMulti;
     }
 }
