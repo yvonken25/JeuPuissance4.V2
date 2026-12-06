@@ -28,6 +28,7 @@ namespace JeuPuissance4
         Connexion? connexion;
         int monJoueur = 0;          // 1 = Rouge (hôte), 2 = Jaune (invité)
         bool deconnecte = false;
+        SauvegardeP4? chargementEnAttente; // en ligne : partie proposée à l'adversaire, en attente de sa réponse
         int survolLocal = -1;       // colonne que je survole (-1 = aucune)
         int survolAdverse = -1;     // colonne survolée par l'adversaire (reçue en UDP)
         bool enLigne => connexion != null;
@@ -116,6 +117,7 @@ namespace JeuPuissance4
 
 
             if (enLigne && joueurActuel != monJoueur) return; // ce n'est pas votre tour
+            if (chargementEnAttente != null) return;          // en attente de la réponse de l'adversaire
 
             CaseP4 caseCliquee = (CaseP4)sender;
             int col = tableLayoutPanel1.GetColumn(caseCliquee);
@@ -226,6 +228,8 @@ namespace JeuPuissance4
         {
             if (enLigne)
             {
+                if (chargementEnAttente != null) return; // une demande de chargement attend la réponse de l'adversaire
+
                 if (deconnecte)
                 {
                     MessageBox.Show(this, "Vous n'êtes plus connecté à l'adversaire. Fermez cette fenêtre pour revenir à l'accueil.",
@@ -372,6 +376,161 @@ namespace JeuPuissance4
         }
 
 
+        // ===================== Sauvegarde / chargement =====================
+
+        private void btnSauvegarder_Click(object sender, EventArgs e) => SauvegarderPartie();
+
+        private void btnCharger_Click(object sender, EventArgs e) => ChargerPartie();
+
+        // Raccourcis clavier : Ctrl+S (sauvegarder) et Ctrl+O (charger)
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if (keyData == (Keys.Control | Keys.S)) { SauvegarderPartie(); return true; }
+            if (keyData == (Keys.Control | Keys.O)) { ChargerPartie(); return true; }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+
+        private void SauvegarderPartie()
+        {
+            if (moves.Count == 0)
+            {
+                MessageBox.Show(this, "Aucun coup n'a encore été joué : il n'y a rien à sauvegarder.",
+                    "Sauvegarder", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            using (var dlg = new SaveFileDialog())
+            {
+                dlg.Title = "Sauvegarder la partie";
+                dlg.Filter = "Partie de Puissance 4 (*.p4)|*.p4";
+                dlg.DefaultExt = "p4";
+                dlg.AddExtension = true;
+                dlg.FileName = $"partie_{DateTime.Now:yyyy-MM-dd_HH-mm}";
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+
+                // L'état est lu après la fermeture de la boîte (en ligne, un coup a pu arriver entre-temps)
+                int n = moves.Count;
+                var s = new SauvegardeP4
+                {
+                    Coups = moves.Select(m => m.col).ToArray(),
+                    PremierJoueur = (n % 2 == 0) ? joueurActuel : 3 - joueurActuel,
+                    RedStarts = redStarts,
+                    ScoreRouge = scoreRed,
+                    ScoreJaune = scoreYellow
+                };
+
+                try
+                {
+                    s.Ecrire(dlg.FileName);
+                }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                {
+                    MessageBox.Show(this, "Impossible d'écrire le fichier :\n" + ex.Message,
+                        "Sauvegarder", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+            }
+        }
+
+        private void ChargerPartie()
+        {
+            if (enLigne)
+            {
+                if (deconnecte)
+                {
+                    MessageBox.Show(this, "Vous n'êtes plus connecté à l'adversaire.",
+                        "Charger", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
+                }
+                if (chargementEnAttente != null)
+                {
+                    MessageBox.Show(this, "Une demande de chargement attend déjà la réponse de l'adversaire.",
+                        "Charger", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
+                }
+            }
+
+            if (moves.Count > 0 && !gameEnded &&
+                MessageBox.Show(this,
+                    enLigne ? "Une partie est en cours. Proposer à l'adversaire de la remplacer par une partie sauvegardée ?"
+                            : "Une partie est en cours. La remplacer par la partie sauvegardée ?",
+                    "Charger", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+                return;
+
+            using (var dlg = new OpenFileDialog())
+            {
+                dlg.Title = "Charger une partie";
+                dlg.Filter = "Partie de Puissance 4 (*.p4)|*.p4";
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+
+                SauvegardeP4? s;
+                try
+                {
+                    s = SauvegardeP4.Lire(dlg.FileName);
+                }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is System.Text.Json.JsonException)
+                {
+                    MessageBox.Show(this, "Impossible de lire ce fichier :\n" + ex.Message,
+                        "Charger", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    return;
+                }
+
+                if (s == null || !s.Rejouer(out _, out _, out _, out _))
+                {
+                    MessageBox.Show(this, "Ce fichier n'est pas une sauvegarde valide (ou il est corrompu).",
+                        "Charger", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+
+                if (enLigne)
+                {
+                    // L'adversaire doit accepter : chez nous, la partie n'est remplacée qu'à sa réponse (LOADOK)
+                    chargementEnAttente = s;
+                    connexion!.Envoyer("LOADREQ " + s.VersTexte());
+                    survolLocal = -1;
+                    connexion.EnvoyerSurvol(-1);
+                    AfficherTourEnLigne();
+                    MajFantomes();
+                    return;
+                }
+
+                AppliquerSauvegarde(s);
+            }
+        }
+
+        // Le fichier est d'abord vérifié en entier (Rejouer) : la partie en cours n'est touchée que s'il est valide
+        private bool AppliquerSauvegarde(SauvegardeP4 s)
+        {
+            if (!s.Rejouer(out int[,] g, out int[] cc, out var coups, out bool victoire)) return false;
+
+            for (int c = 0; c < 7; c++)
+            {
+                colCount[c] = cc[c];
+                for (int l = 0; l < 6; l++)
+                {
+                    grille[c, l] = g[c, l];
+                    casesVisuelles[c, l].Etat = g[c, l];
+                }
+            }
+
+            int n = coups.Count;
+            moves = coups;
+            redo.Clear();
+            moveCounter = n;
+            gameEnded = victoire || n == 42;
+            redStarts = s.RedStarts;
+            scoreRed = s.ScoreRouge;
+            scoreYellow = s.ScoreJaune;
+            joueurActuel = (n % 2 == 0) ? s.PremierJoueur : 3 - s.PremierJoueur;
+
+            // En ligne : plus de survol en cours sur l'ancienne position
+            survolLocal = -1;
+            survolAdverse = -1;
+            connexion?.EnvoyerSurvol(-1);
+
+            UpdateStatus();
+            return true;
+        }
+
         // ===================== Mode multijoueur en ligne =====================
 
         private void AfficherTourEnLigne()
@@ -380,6 +539,11 @@ namespace JeuPuissance4
             {
                 lbTurn.Text = "Adversaire déconnecté";
                 lbTurn.ForeColor = Color.Crimson;
+            }
+            else if (chargementEnAttente != null)
+            {
+                lbTurn.Text = "Attente de l'adversaire...";
+                lbTurn.ForeColor = Color.DarkOrange;
             }
             else if (gameEnded)
             {
@@ -431,6 +595,30 @@ namespace JeuPuissance4
                     }
                     break;
 
+                case "LOADREQ":
+                    RecevoirDemandeChargement(parties);
+                    break;
+
+                case "LOADOK":
+                    // L'adversaire a accepté : on applique la partie qu'on lui avait proposée
+                    if (chargementEnAttente != null)
+                    {
+                        SauvegardeP4 acceptee = chargementEnAttente;
+                        chargementEnAttente = null;
+                        AppliquerSauvegarde(acceptee);
+                    }
+                    break;
+
+                case "LOADNO":
+                    if (chargementEnAttente != null)
+                    {
+                        chargementEnAttente = null;
+                        UpdateStatus();
+                        MessageBox.Show(this, "L'adversaire a refusé de charger cette partie (ou est occupé).",
+                            "Charger", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    }
+                    break;
+
                 case "RESTART":
                     if (parties.Length == 2 && int.TryParse(parties[1], out int premier)
                         && (premier == 1 || premier == 2))
@@ -438,6 +626,34 @@ namespace JeuPuissance4
                         NouvellePartie(premier);
                     }
                     break;
+            }
+        }
+
+        // ---- Reprise d'une partie sauvegardée, à deux ----
+
+        // L'adversaire propose une position : on la vérifie entièrement, puis on demande l'accord du joueur
+        private void RecevoirDemandeChargement(string[] parties)
+        {
+            SauvegardeP4? s = SauvegardeP4.DepuisTexte(parties, 1);
+            if (s == null || chargementEnAttente != null || deconnecte
+                || !s.Rejouer(out _, out _, out _, out _))
+            {
+                connexion!.Envoyer("LOADNO"); // position invalide, ou on a nous-mêmes une demande en cours
+                return;
+            }
+
+            DialogResult reponse = MessageBox.Show(this,
+                $"L'adversaire propose de reprendre une partie sauvegardée ({s.Coups.Length} coups).\nLa partie actuelle sera remplacée. Accepter ?",
+                "Charger une partie", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+
+            if (reponse == DialogResult.Yes && !deconnecte)
+            {
+                AppliquerSauvegarde(s);
+                connexion!.Envoyer("LOADOK");
+            }
+            else
+            {
+                connexion!.Envoyer("LOADNO");
             }
         }
 
@@ -451,7 +667,7 @@ namespace JeuPuissance4
         private void DefinirSurvolLocal(int col)
         {
             if (!enLigne || deconnecte) return;
-            if (joueurActuel != monJoueur || gameEnded) col = -1; // on ne montre un survol que pendant son tour
+            if (joueurActuel != monJoueur || gameEnded || chargementEnAttente != null) col = -1; // survol seulement pendant son tour
             if (col == survolLocal) return;
 
             survolLocal = col;
@@ -482,7 +698,7 @@ namespace JeuPuissance4
                 for (int l = 0; l < 6; l++)
                     casesVisuelles[c, l].Fantome = 0;
 
-            if (!enLigne || gameEnded || deconnecte) return;
+            if (!enLigne || gameEnded || deconnecte || chargementEnAttente != null) return;
 
             int col = (joueurActuel == monJoueur) ? survolLocal : survolAdverse;
             if (col < 0 || col > 6 || colCount[col] >= 6) return;
@@ -499,6 +715,7 @@ namespace JeuPuissance4
                 {
                     if (IsDisposed || deconnecte) return;
                     deconnecte = true;
+                    chargementEnAttente = null;
                     gameEnded = true; // bloque les clics
                     AfficherTourEnLigne();
                     MajFantomes();
@@ -509,8 +726,9 @@ namespace JeuPuissance4
             catch (InvalidOperationException) { }
         }
 
+        private void Form1_Load(object sender, EventArgs e)
+        {
 
-
-
+        }
     }
 }

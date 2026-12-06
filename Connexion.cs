@@ -9,6 +9,8 @@ namespace JeuPuissance4
     /// Protocole : une ligne de texte par message.
     ///   MOVE c        -> l'expéditeur a joué dans la colonne c (0 à 6)
     ///   RESTART j     -> nouvelle partie, le joueur j (1 = Rouge, 2 = Jaune) commence
+    ///   LOADREQ ...   -> propose de charger une partie sauvegardée (position complète, voir SauvegardeP4.VersTexte)
+    ///   LOADOK / LOADNO -> réponse à cette proposition
     /// Le survol de colonne (temps réel, perte sans gravité) passe en UDP sur le même numéro de port :
     ///   HOVER n c     -> n = numéro de séquence, c = colonne survolée (0 à 6) ou -1 si aucune
     /// </summary>
@@ -136,7 +138,7 @@ namespace JeuPuissance4
                 string? ligne;
                 while ((ligne = await lecteur.ReadLineAsync(cts.Token)) != null)
                 {
-                    if (ligne.Length > 64) continue; // messages valides très courts : on ignore le reste
+                    if (ligne.Length > 128) continue; // messages valides très courts : on ignore le reste
                     MessageRecu?.Invoke(ligne);
                 }
             }
